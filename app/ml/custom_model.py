@@ -24,7 +24,7 @@ from typing import Any
 
 from app.config import BASE_DIR
 from app.ml.adapter import BuiltinModelAdapter, EmmiModelAdapter
-from app.ml.digit_mlp import decode_data_url_image, load_upload_visual
+from app.ml.digit_mlp import decode_data_url_image, format_expression, load_upload_visual
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +133,38 @@ class CustomEmmiModel(EmmiModelAdapter):
             return self.char.predict(pixels_784, scope=scope)
         return self._fallback.predict_digit(pixels_784, scope=scope)
 
+    # ---------------------------------------------------------- segment help
+    def _relabel(self, segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Let the CharCNN re-read each segmented digit/letter when it is more confident.
+
+        The built-in MLP still owns math symbols (EMNIST has none), so a segment it calls a symbol
+        keeps its label.
+        """
+        if not self.char:
+            return segments
+        for seg in segments:
+            vec = seg.get("preview_28x28")
+            if not vec or seg.get("category") == "symbol":
+                continue
+            pred = self.char.predict(vec)
+            if pred["confidence"] > seg.get("confidence", 0.0):
+                seg.update(label=pred["label"], category=pred["category"],
+                           confidence=round(pred["confidence"], 4), top3=pred["top3"])
+        return segments
+
+    @staticmethod
+    def _spaced_glyphs(segments: list[dict[str, Any]]) -> bool:
+        """True when the upload is a few separate characters on one line (e.g. 'U 2'), not words."""
+        if not 1 <= len(segments) <= 8:
+            return False
+        boxes = sorted((s["bbox"] for s in segments), key=lambda b: b[0])
+        tops, bottoms = [b[1] for b in boxes], [b[1] + b[3] for b in boxes]
+        if max(tops) >= min(bottoms):  # not all on one row
+            return False
+        widths = sorted(b[2] for b in boxes)
+        min_gap = 0.35 * widths[len(widths) // 2]
+        return all(nxt[0] - (cur[0] + cur[2]) > min_gap for cur, nxt in zip(boxes, boxes[1:]))
+
     # -------------------------------------------------------------- formulas
     def predict_formula(
         self,
@@ -144,6 +176,10 @@ class CustomEmmiModel(EmmiModelAdapter):
         result = self._fallback.predict_formula(image_data_url, scope=scope, strokes=strokes)
         result["model_name"] = self.name
         result["is_custom_model"] = True
+        if self.char and result.get("symbols") and scope not in ("symbol",):
+            syms = self._relabel(result["symbols"])
+            result["expression"], result["latex"] = format_expression([s["label"] for s in syms], syms)
+            result["confidence"] = round(sum(s["confidence"] for s in syms) / len(syms), 4)
         # The pad treats 0-1 symbols as a single glyph (browser MLP), so only read 2+ as a formula.
         if self.formula and scope in ("auto", "formula", "math") and len(result.get("symbols") or []) >= 2:
             latex, conf = self.formula.read(decode_data_url_image(image_data_url))
@@ -173,8 +209,17 @@ class CustomEmmiModel(EmmiModelAdapter):
         if img is None or pdf_text:  # a PDF with real text: the embedded text beats OCR
             return result
 
+        segments = self._relabel(result.get("segments") or [])
         kind = result.get("mode")
-        if kind == "notes" and self.lines:
+        if kind in ("notes", "glyph") and self.char and self._spaced_glyphs(segments):
+            # a few separate characters: classify each one; the word-level CRNN is weak on lone letters
+            text = " ".join(s["label"] for s in sorted(segments, key=lambda s: s["bbox"][0]))
+            avg = sum(s["confidence"] for s in segments) / len(segments)
+            result["extracted_text"] = text
+            result["summary"] = (
+                f"Read {len(segments)} separate character(s) with the CharCNN ({avg * 100:.0f}% average confidence)."
+            )
+        elif kind == "notes" and self.lines:
             text, info = self.lines.read_page(img)
             if text.strip():
                 result["extracted_text"] = text
@@ -187,14 +232,7 @@ class CustomEmmiModel(EmmiModelAdapter):
             if latex:
                 result["extracted_text"] = f"LaTeX: {latex}"
                 result["summary"] = f"Im2LaTeX read the formula ({conf * 100:.0f}% mean token confidence)."
-        elif kind == "glyph" and self.char and result.get("segments"):
-            seg = result["segments"][0]
-            if seg.get("preview_28x28") and seg.get("category") != "symbol":
-                pred = self.char.predict(seg["preview_28x28"])
-                seg.update(label=pred["label"], category=pred["category"],
-                           confidence=round(pred["confidence"], 4), top3=pred["top3"])
-                result["extracted_text"] = pred["label"]
-                result["summary"] = (
-                    f"CharCNN: '{pred['label']}' ({pred['confidence'] * 100:.1f}% confidence)."
-                )
+        elif kind == "math" and segments:
+            expr, latex = format_expression([s["label"] for s in segments], segments)
+            result["extracted_text"] = f"Expression: {expr}\nLaTeX: {latex}"
         return result

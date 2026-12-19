@@ -343,6 +343,7 @@ svg { width: 100%; height: auto; display: block; margin: 6px 0; }
   color: var(--cop);
   margin-top: 4px;
   word-break: break-word;
+  white-space: pre-wrap; /* uploaded notes keep their line breaks */
 }
 .formula-latex {
   font-size: 14px;
@@ -515,4 +516,9 @@ code.mono {
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+}
+
+#formulaLatexLbl[hidden],
+#formulaLatex[hidden] {
+  display: none !important;
 }

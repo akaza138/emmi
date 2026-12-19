@@ -119,16 +119,16 @@
         <!-- Multi-character formula readout -->
         <div id="formulaReadout" hidden>
           <div class="formula-box well">
-            <span class="lbl">Auto-detected expression</span>
+            <span class="lbl" id="formulaExprLbl">Auto-detected expression</span>
             <div class="formula-expr mono" id="formulaExpr">–</div>
-            <span class="lbl" style="margin-top:8px;display:block">LaTeX</span>
+            <span class="lbl" id="formulaLatexLbl" style="margin-top:8px;display:block">LaTeX</span>
             <div class="formula-latex mono" id="formulaLatex">–</div>
           </div>
           <div class="row" style="margin:10px 0">
             <span class="muted-sm">Avg confidence</span>
             <span class="mono" id="formulaConf" style="margin-left:auto">0.0%</span>
           </div>
-          <span class="lbl">One letter at a time</span>
+          <span class="lbl" id="formulaStepLbl">One letter at a time</span>
           <div class="scan-controls">
             <button class="b b-sm" id="stepPrev" type="button">◀ Prev</button>
             <button class="b b-sm pri" id="stepPlay" type="button">Pause</button>

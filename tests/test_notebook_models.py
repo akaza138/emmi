@@ -94,3 +94,12 @@ def test_no_checkpoints_means_builtin(tmp_path, monkeypatch):
     for name in _PATHS:
         monkeypatch.setattr(custom_model, name, tmp_path / "missing")
     assert isinstance(get_model_adapter(force_reload=True), BuiltinModelAdapter)
+
+
+def test_spaced_glyphs_heuristic():
+    from app.ml.custom_model import CustomEmmiModel
+
+    seg = lambda x, w=40: {"bbox": [x, 10, w, 60]}
+    assert CustomEmmiModel._spaced_glyphs([seg(10), seg(120)])  # 'U   2'
+    assert not CustomEmmiModel._spaced_glyphs([seg(10), seg(52), seg(94)])  # letters touching: a word
+    assert not CustomEmmiModel._spaced_glyphs([{"bbox": [10, 10, 40, 40]}, {"bbox": [120, 200, 40, 40]}])  # two rows

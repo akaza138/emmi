@@ -11,7 +11,8 @@ const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const state = {
-  detectedKind: 'glyph', // 'glyph' | 'formula'
+  detectedKind: 'glyph', // 'glyph' | 'formula' | 'upload'
+  source: 'pad', // 'pad' | 'upload': where the symbols being scanned came from
   lastFormula: null,
   activeSymbolIdx: 0,
   scanning: false,
@@ -58,8 +59,8 @@ function focusSymbol(idx) {
   const pills = $('#formulaSymbols').querySelectorAll('button');
   pills.forEach((btn, i) => btn.classList.toggle('on', i === clamped));
 
-  // Highlight active bounding box on pad
-  padCtrl.setHighlights(symbols, clamped);
+  // Highlight active bounding box on pad (upload boxes belong to the uploaded image, not the pad)
+  if (state.source === 'pad') padCtrl.setHighlights(symbols, clamped);
 
   // Update counter & 'What the model sees' + SVG forward pass
   $('#stepCounter').textContent = `${clamped + 1} / ${symbols.length} · '${sym.label}'`;
@@ -68,13 +69,14 @@ function focusSymbol(idx) {
     padCtrl.setPreviewPixels(vec);
     netCtrl.infer(vec, 'auto');
     netCtrl.paint(4);
+    if (state.source === 'upload') $('#saveBox').hidden = true; // uploads are saved by the server
   }
 }
 
 function startScanPlayback() {
   stopScanPlayback('Pause');
   const symbols = state.lastFormula?.symbols || [];
-  if (symbols.length < 2) return;
+  if (symbols.length < (state.source === 'upload' ? 1 : 2)) return;
 
   state.scanning = true;
   let idx = 0;
@@ -95,8 +97,18 @@ function startScanPlayback() {
   }, 750);
 }
 
+function resetReadoutForPad() {
+  state.source = 'pad';
+  $('#recognizedLbl').textContent = 'Recognized';
+  $('#formulaLatexLbl').hidden = false;
+  $('#formulaLatex').hidden = false;
+  $('#formulaExprLbl').textContent = 'Auto-detected expression';
+  $('#formulaStepLbl').textContent = 'One letter at a time';
+}
+
 function showSingleGlyphMode(animate = true) {
   stopScanPlayback('Replay');
+  resetReadoutForPad();
   state.detectedKind = 'glyph';
   state.lastFormula = null;
   padCtrl.setHighlights([], -1);
@@ -126,6 +138,7 @@ async function runAutoFormulaRecognition() {
       return;
     }
 
+    resetReadoutForPad();
     state.detectedKind = 'formula';
     state.lastFormula = res;
     $('#glyphReadout').hidden = true;
@@ -202,6 +215,60 @@ const padCtrl = createDrawingPad({
 
 const views = createViewController({ padCtrl, netCtrl });
 
+/** Show an analyzed upload in the Recognized panel and scan its characters through the network. */
+function showUploadResult(data) {
+  stopScanPlayback('Replay');
+  clearTimeout(formulaTimer);
+  const text = (data.extracted_text || '').trim();
+  let expr = text;
+  let latex = '';
+  if (data.mode === 'math') {
+    const lx = text.match(/^LaTeX:\s*(.*)$/m);
+    const ex = text.match(/^Expression:\s*(.*)$/m);
+    latex = lx ? lx[1].trim() : '';
+    expr = ex ? ex[1].trim() : latex || text;
+  }
+  const symbols = (data.segments || []).filter((sg) => Array.isArray(sg.preview_28x28) && sg.preview_28x28.length === 784);
+
+  state.source = 'upload';
+  state.detectedKind = 'upload';
+  state.lastFormula = { expression: expr, latex, symbols, confidence: 0 };
+  padCtrl.setHighlights([], -1);
+
+  const kind = { notes: 'notes', math: 'math formula', diagram: 'diagram', glyph: 'single glyph' }[data.mode] || data.mode;
+  $('#recognizedLbl').textContent = `Recognized · ${kind}`;
+  $('#glyphReadout').hidden = true;
+  $('#formulaReadout').hidden = false;
+  $('#saveBox').hidden = true; // uploads are already saved to history by the server
+  $('#formulaExprLbl').textContent = data.mode === 'notes' ? 'Text read from your upload' : 'Read from your upload';
+  $('#formulaExpr').textContent = expr || '(nothing legible found)';
+  $('#formulaLatexLbl').hidden = !latex;
+  $('#formulaLatex').hidden = !latex;
+  $('#formulaLatex').textContent = latex || '–';
+  const avg = symbols.length ? symbols.reduce((a, sg) => a + (sg.confidence || 0), 0) / symbols.length : 0;
+  $('#formulaConf').textContent = symbols.length ? `${(avg * 100).toFixed(1)}%` : '–';
+  $('#formulaStepLbl').textContent = 'What the network sees, one character at a time';
+  $('#formulaNote').textContent = data.summary || '';
+  $('#passStatus').textContent = 'scanning your upload';
+  $('#seenCaption').textContent = 'Current character from your upload (click pills or Next/Prev).';
+
+  const symsEl = $('#formulaSymbols');
+  symsEl.innerHTML = '';
+  symbols.forEach((sym, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `seg-pill mono${i === 0 ? ' on' : ''}`;
+    btn.innerHTML = `#${i + 1} <b>${esc(sym.label)}</b> ${((sym.confidence || 0) * 100).toFixed(0)}%`;
+    btn.onclick = () => {
+      stopScanPlayback('Replay');
+      focusSymbol(i);
+    };
+    symsEl.append(btn);
+  });
+  $('#stepCounter').textContent = symbols.length ? `1 / ${symbols.length}` : '0 / 0';
+  if (symbols.length) startScanPlayback();
+}
+
 initUpload(
   {
     mainTabs: $('#mainTabs'),
@@ -221,7 +288,7 @@ initUpload(
     upExtracted: $('#upExtracted'),
     upSegments: $('#upSegments'),
   },
-  {}
+  { onAnalyzed: showUploadResult }
 );
 
 $('#saveSampleBtn').onclick = async () => {

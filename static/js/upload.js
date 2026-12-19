@@ -117,7 +117,9 @@ export function initUpload(els, { onAnalyzed }) {
       upExtracted.textContent = data.extracted_text || '(empty)';
 
       if (Array.isArray(data.segments) && data.segments.length > 0) {
-        upSegments.innerHTML = data.segments
+        upSegments.innerHTML =
+          '<span class="muted-sm" style="width:100%">Character by character (what the network panel scans):</span>' +
+          data.segments
           .slice(0, 24)
           .map(
             (s) =>

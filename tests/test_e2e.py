@@ -135,6 +135,11 @@ def test_full_user_journey(live_server: str, tmp_path: Path):
         page.click("#upAnalyze")
         page.wait_for_selector("#upResult:not([hidden])")
         assert "detected:" in (page.locator("#upModeTag").text_content() or "")
+        # the upload result also lands in the Recognized panel
+        page.wait_for_function("document.querySelector('#recognizedLbl').textContent.startsWith('Recognized ·')")
+        assert page.locator("#formulaReadout").is_visible()
+        assert page.locator("#glyphReadout").is_hidden()
+        assert (page.locator("#formulaExpr").text_content() or "").strip() not in ("", "–")
 
         # 4. History view shows saved glyph & upload
         page.click('a[data-route="history"]')
