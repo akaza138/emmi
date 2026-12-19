@@ -1,0 +1,3 @@
+# Only needed to run the Colab notebook's networks (models/*.pt). Emmi runs without it.
+-r requirements.txt
+torch>=2.15.0

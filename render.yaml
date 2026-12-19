@@ -1,0 +1,21 @@
+# Render Blueprint: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: emmi
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-deploy.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: EMMI_FORMULA_BEAM
+        value: "1"
+      - key: EMMI_CRNN_MODE
+        value: words
+      - key: EMMI_ADMIN_TOKEN
+        generateValue: true
+      - key: DATABASE_URL   # paste a free Neon/Supabase Postgres URL to keep history across restarts
+        sync: false

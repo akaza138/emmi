@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Emmi — Live Handwriting Recognition</title>
+  <meta name="description" content="Emmi is a handwriting recognition web app that automatically identifies digits, alphabets, math symbols, formulas, notes, and diagrams.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/css/styles.css?v=3">
+</head>
+<body>
+  <header class="top">
+    <a class="logo" href="#draw">
+      <svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true" style="width:28px;margin:0">
+        <path d="M5 10h15M5 10l8-6M5 10l8 6" stroke="currentColor" style="color:var(--cara)" stroke-width="1.6" fill="none"/>
+        <circle cx="5" cy="10" r="4" fill="currentColor" style="color:var(--cop)"/>
+        <circle cx="21" cy="10" r="4" fill="currentColor" style="color:var(--cara)"/>
+      </svg>
+      <span>Emmi</span>
+    </a>
+    <span class="tag">Digits, alphabets, symbols &amp; math formulas</span>
+    <nav class="nav" aria-label="Primary navigation">
+      <a class="b nav-route" data-route="draw" href="#draw">Draw</a>
+      <a class="b nav-route" data-route="history" href="#history">History</a>
+      <a class="b nav-route" data-route="how" href="#how">How it works</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- DRAW & UPLOAD WORKSPACE -->
+    <section id="v-draw" class="view app">
+      <aside class="card">
+        <div class="seg" id="mainTabs" role="tablist" aria-label="Input mode">
+          <button class="on" data-t="draw" type="button" role="tab" aria-selected="true">Draw</button>
+          <button data-t="up" type="button" role="tab" aria-selected="false">Upload</button>
+        </div>
+
+        <div id="pDraw">
+          <div class="pad">
+            <canvas id="pad" aria-label="Drawing area"></canvas>
+            <p id="hint">Draw a digit, letter, symbol, or formula</p>
+          </div>
+          <div class="row">
+            <span>Brush</span>
+            <input id="brush" type="range" min="8" max="28" value="16" aria-label="Brush size">
+            <button class="b" id="undo" type="button">Undo</button>
+            <button class="b" id="clear" type="button">Clear</button>
+          </div>
+          <div class="chip-row">
+            <span class="chip">28×28 grid</span>
+            <span class="mono muted-sm" id="modelStatus">Loading weights…</span>
+          </div>
+          <div class="seen">
+            <canvas id="seen" width="28" height="28" aria-label="Normalized 28 by 28 model input"></canvas>
+            <div>
+              <span class="lbl">What the model sees</span>
+              <p id="seenCaption">784 pixels, auto-identifying as you draw.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="pUp" hidden>
+          <label class="drop" id="dropZone" for="file">
+            <span id="dropImg"></span>
+            <span id="dropPrompt">Drop JPG, PNG or PDF, or <u>browse</u></span>
+            <input id="file" type="file" accept="image/*,.pdf" hidden>
+          </label>
+          <div class="up-actions">
+            <button class="b pri" id="upAnalyze" type="button" disabled>Analyze upload</button>
+            <button class="b" id="upClear" type="button" hidden>Clear file</button>
+          </div>
+          <p class="err" id="eUpload" role="alert"></p>
+          <div id="upResult" class="up-result" hidden>
+            <div class="up-result-head">
+              <span class="lbl" id="upModelBadge">Model output</span>
+              <span class="chip mono" style="padding:2px 8px;font-size:12px" id="upModeTag"></span>
+            </div>
+            <p class="note" id="upSummary"></p>
+            <pre class="well mono up-text" id="upExtracted"></pre>
+            <div id="upSegments" class="up-segments"></div>
+          </div>
+          <p class="note" id="upHint" style="margin-top:12px">
+            Emmi automatically identifies whether your file contains notes, a math formula, a diagram, or a single glyph.
+            Connect your own model in <code class="mono">app/ml/custom_model.py</code>.
+          </p>
+        </div>
+      </aside>
+
+      <section class="card">
+        <div class="tools">
+          <button class="b" id="tw" type="button">Show weights</button>
+          <button class="b on" id="ta" type="button">Show activations</button>
+          <button class="b" id="ts" type="button">Slow motion</button>
+          <span class="mono" id="passStatus">live forward pass</span>
+        </div>
+        <svg id="net" viewBox="0 0 560 520" role="img" aria-label="Neural network visualization"></svg>
+        <div class="note" id="cap">Draw anything on the pad — Emmi detects single glyphs or full expressions automatically.</div>
+      </section>
+
+      <aside class="card">
+        <span class="lbl" id="recognizedLbl">Recognized</span>
+
+        <!-- Single-glyph readout -->
+        <div id="glyphReadout">
+          <div class="big">
+            <div id="bigd">–</div>
+            <div style="flex:1;min-width:0">
+              <div id="pct">0.0%</div>
+              <div id="conf" style="color:var(--muted)">Waiting for a drawing</div>
+              <div class="bar"><i id="bar"></i></div>
+            </div>
+          </div>
+          <span class="lbl">Top 3 guesses</span>
+          <div class="g" id="top3"></div>
+          <div class="note" id="plain">Draw a digit, letter, symbol, or formula on the left. Emmi identifies it automatically.</div>
+          <div class="note warn" id="warn" hidden><b>Low confidence · <span id="wp"></span>%</b> Try drawing larger and centered.</div>
+        </div>
+
+        <!-- Multi-character formula readout -->
+        <div id="formulaReadout" hidden>
+          <div class="formula-box well">
+            <span class="lbl">Auto-detected expression</span>
+            <div class="formula-expr mono" id="formulaExpr">–</div>
+            <span class="lbl" style="margin-top:8px;display:block">LaTeX</span>
+            <div class="formula-latex mono" id="formulaLatex">–</div>
+          </div>
+          <div class="row" style="margin:10px 0">
+            <span class="muted-sm">Avg confidence</span>
+            <span class="mono" id="formulaConf" style="margin-left:auto">0.0%</span>
+          </div>
+          <span class="lbl">One letter at a time</span>
+          <div class="scan-controls">
+            <button class="b b-sm" id="stepPrev" type="button">◀ Prev</button>
+            <button class="b b-sm pri" id="stepPlay" type="button">Pause</button>
+            <button class="b b-sm" id="stepNext" type="button">Next ▶</button>
+            <span class="mono muted-sm" id="stepCounter" style="margin-left:auto">0 / 0</span>
+          </div>
+          <div class="up-segments" id="formulaSymbols" style="margin-top:8px"></div>
+          <div class="note" id="formulaNote" style="margin-top:12px"></div>
+        </div>
+
+        <div class="save-box" id="saveBox" hidden>
+          <div class="save-head">
+            <span class="lbl">Save &amp; label sample</span>
+            <span class="mono muted-sm" id="saveStatus"></span>
+          </div>
+          <div class="save-controls">
+            <input id="trueLabelInput" list="glyphLabelsList" type="text" maxlength="64" placeholder="Optional true label (e.g. A, +, 7)" aria-label="Optional true label">
+            <datalist id="glyphLabelsList"></datalist>
+            <button class="b pri" id="saveSampleBtn" type="button">Save to history</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- HISTORY & DATASET GALLERY -->
+    <section id="v-history" class="view container" hidden>
+      <div class="page-head">
+        <div>
+          <span class="lbl">Archive &amp; training samples</span>
+          <h1>Recognition History</h1>
+          <p class="sub">Review saved glyphs, formulas, and upload analyses, correct labels, and export your 28×28 dataset.</p>
+        </div>
+        <div class="nav">
+          <a class="b" href="/api/recognitions/export?fmt=json" download="emmi_samples.json">Export JSON</a>
+          <a class="b pri" href="/api/recognitions/export?fmt=csv" download="emmi_samples.csv">Export CSV</a>
+        </div>
+      </div>
+
+      <div class="stats stats-4" id="historyStats"></div>
+      <div class="card">
+        <div class="history-toolbar">
+          <div class="seg seg-inline" id="historySourceTabs">
+            <button class="on" data-src="all" type="button">All</button>
+            <button data-src="draw" type="button">Glyphs</button>
+            <button data-src="formula" type="button">Formulas</button>
+            <button data-src="upload" type="button">Uploads</button>
+          </div>
+          <div class="history-filter">
+            <label class="inline-lbl" for="historyLabelFilter">Label</label>
+            <input id="historyLabelFilter" list="glyphLabelsList" type="text" placeholder="All (e.g. A, +, 7)" style="width:150px">
+          </div>
+        </div>
+        <p class="err" id="eHistory" role="alert"></p>
+        <div id="historyEmpty" class="note" hidden>No saved items yet. Draw a glyph, formula, or analyze an upload to see it here.</div>
+        <div id="historyDrawGrid" class="sample-grid"></div>
+        <div id="historyUploadList" class="upload-list"></div>
+      </div>
+    </section>
+
+    <!-- HOW IT WORKS & MODEL INTEGRATION -->
+    <section id="v-how" class="view container" hidden>
+      <div class="page-head">
+        <div>
+          <span class="lbl">Architecture &amp; Model Pipeline</span>
+          <h1>How Emmi Works</h1>
+          <p class="sub">Automatic recognition across digits, alphabets, math symbols, expressions, notes, and diagrams — ready for your own neural network.</p>
+        </div>
+        <a class="b pri" href="#draw">Try live network</a>
+      </div>
+
+      <div class="how-grid">
+        <article class="card">
+          <span class="lbl">Active Model Status</span>
+          <h2 id="howModelName">Emmi Multi-Glyph MLP</h2>
+          <p class="sub" id="howModelDesc">Loading model metadata…</p>
+          <div class="stats" id="howModelStats">
+            <div>Architecture<b class="mono" id="howArch" style="font-size:16px">784 → 192 → 60</b></div>
+            <div>Validation accuracy<b class="mono" id="howAcc">–</b></div>
+          </div>
+          <div class="note" id="howAdapterNote">Checking server model adapter…</div>
+        </article>
+
+        <article class="card">
+          <span class="lbl">Automatic Recognition Pipeline</span>
+          <h2>Zero-toggle detection</h2>
+          <div class="step-list">
+            <div class="step-item">
+              <span class="chip mono">01</span>
+              <div>
+                <strong>Auto Stroke Grouping</strong>
+                <p>Draw a single glyph for live 28×28 browser inference, or write a multi-symbol expression and Emmi automatically segments left-to-right.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="chip mono">02</span>
+              <div>
+                <strong>784 Pixel Inputs</strong>
+                <p>Each glyph becomes normalized floats in <code class="mono">[0, 1]</code>, grouped into 14 horizontal bands on the input column.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="chip mono">03</span>
+              <div>
+                <strong>ReLU Hidden Neurons</strong>
+                <p>Hidden neurons compute <code class="mono">max(0, W1·x + b1)</code>, clustered into 8 visual groups for live signal tracing.</p>
+              </div>
+            </div>
+            <div class="step-item">
+              <span class="chip mono">04</span>
+              <div>
+                <strong>Auto Upload Classification</strong>
+                <p>Uploaded images and PDFs are automatically identified as notes, math formulas, diagrams, or glyphs without manual mode selection.</p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card how-wide">
+          <span class="lbl">For Model Developers</span>
+          <h2>Connect your own neural network (Digits, Alphabets, Symbols &amp; Math Formulas)</h2>
+          <p class="sub">Emmi adapts dynamically to any label vocabulary and formula decoder:</p>
+          <div class="code-cols">
+            <div class="well code-block">
+              <span class="lbl">1. Live Browser Draw Weights</span>
+              <p>Export your weights + <code class="mono">labels</code> list (<code class="mono">["0", ..., "A", "+", "∑", ...]</code>) into <code class="mono">static/model/glyph_weights.json</code>. Emmi's SVG output nodes and autocomplete labels update automatically.</p>
+            </div>
+            <div class="well code-block">
+              <span class="lbl">2. Server Adapter (Formulas, Notes &amp; Diagrams)</span>
+              <p>Copy <code class="mono">app/ml/custom_model_template.py</code> to <code class="mono">app/ml/custom_model.py</code> and implement <code class="mono">predict_digit</code>, <code class="mono">predict_formula</code>, and <code class="mono">analyze_upload</code> on <code class="mono">CustomEmmiModel</code>.</p>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/js/app.js?v=3"></script>
+</body>
+</html>

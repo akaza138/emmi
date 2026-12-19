@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+data/*.db
+# PyTorch checkpoints stay on Drive / your machine; the site ships the ONNX exports.
+models/*.pt

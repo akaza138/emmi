@@ -1,0 +1,14 @@
+# What the hosted site installs: no PyTorch (too big for a 512 MB free tier).
+# The notebook networks run from models/*.onnx through onnxruntime.
+fastapi==0.168.3
+uvicorn[standard]==0.54.0
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.10
+python-multipart==0.0.32
+pydantic==2.13.5
+numpy==2.5.3
+pillow==13.0.0
+scipy==1.18.1
+pypdfium2==5.14.0
+pdfplumber==0.11.10
+onnxruntime==1.29.0
