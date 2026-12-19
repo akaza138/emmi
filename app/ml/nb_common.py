@@ -201,6 +201,103 @@ def split_words(ink_line: np.ndarray, gap_frac: float = 0.35) -> list[tuple[int,
     return boxes
 
 
+# ---------------------------------------------------------------- page photos
+def _vertical_run_length(mask: np.ndarray) -> np.ndarray:
+    """For each ink pixel, the height of the vertical ink run it belongs to."""
+    out = np.zeros(mask.shape, np.int32)
+    for x in np.flatnonzero(mask.any(axis=0)):
+        lab, _ = ndimage.label(mask[:, x])
+        sizes = np.bincount(lab)
+        out[:, x] = np.where(lab > 0, sizes[lab], 0)
+    return out
+
+
+def clean_page(gray01: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """Photo of a page -> (clean gray 0..1 dark-on-white, ink mask, deskew angle).
+
+    Handles what phone photos of notebooks bring: uneven light and shadows (divide by the
+    estimated paper brightness), the desk or other objects around the page (keep the largest
+    bright paper region), ruled and margin lines (light-coloured, thin and long), and tilt.
+    """
+    h, w = gray01.shape
+    s = 4
+    bg_small = ndimage.grey_closing(gray01[::s, ::s], size=(15, 15))
+    bg = _resize(np.clip(bg_small, 0, 1), w, h)
+    bg = ndimage.gaussian_filter(bg, 8)
+    norm = np.clip(gray01 / np.maximum(bg, 0.05), 0, 1)
+
+    paper = bg > 0.55 * np.percentile(bg, 95)
+    lab, n = ndimage.label(paper)
+    if n:
+        paper = lab == (int(np.argmax(ndimage.sum(paper, lab, range(1, n + 1)))) + 1)
+    paper = ndimage.binary_fill_holes(paper)
+
+    # pen ink is darker than printed ruling: strong ink, plus a 1-px soft edge around it
+    strong = (norm < 0.55) & paper
+    ink = strong | (ndimage.binary_dilation(strong) & (norm < 0.68) & paper)
+
+    small = ink[::2, ::2].astype(np.float32)
+    angle, best = 0.0, -1.0
+    for a in np.arange(-8.0, 8.01, 0.25):
+        v = float(_rotate(small, float(a), 0.0).sum(axis=1).var())
+        if v > best:
+            angle, best = float(a), v
+    if abs(angle) > 1e-6:
+        ink = _rotate(ink.astype(np.float32), angle, 0.0) > 0.5
+        norm = _rotate(norm, angle, 1.0)
+
+    # ruled lines left over: thin (<= 3 px) horizontal runs >= 22 px; margin lines: tall vertical runs
+    thin = ink & (_vertical_run_length(ink) <= 3)
+    ruled = ndimage.binary_opening(thin, structure=np.ones((1, 22), dtype=bool))
+    ruled = ndimage.binary_dilation(ruled, structure=np.ones((1, 3), dtype=bool)) & thin
+    margin = ndimage.binary_opening(ink, structure=np.ones((max(80, int(0.35 * h)), 1), dtype=bool))
+    clean = ink & ~ruled & ~ndimage.binary_dilation(margin, structure=np.ones((3, 9), dtype=bool))
+
+    lab, n = ndimage.label(clean, structure=np.ones((3, 3)))
+    if n:
+        areas = ndimage.sum(clean, lab, range(1, n + 1))
+        keep = np.zeros(n + 1, dtype=bool)
+        for i, (sl, a) in enumerate(zip(ndimage.find_objects(lab), areas), start=1):
+            ch, cw = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+            keep[i] = (
+                a >= 8
+                and not (ch <= 5 and cw >= 25)        # line fragment
+                and not (ch > h / 5 and cw < 15)      # vertical rule
+                and cw < 0.8 * w
+                and a / (ch * cw) < 0.6               # solid blobs: shadows, objects
+                and a < 0.01 * h * w
+            )
+        clean = keep[lab]
+    gray = np.where(ndimage.binary_dilation(clean), norm, 1.0).astype(np.float32)
+    return gray, clean, angle
+
+
+def looks_like_photo(gray01: np.ndarray) -> bool:
+    """Camera photo (uneven light, background around the page, ruled paper) vs a clean scan/drawing."""
+    small = gray01[::4, ::4]
+    bg = ndimage.grey_closing(small, size=(15, 15))
+    if float(np.std(bg)) > 0.04 or float(np.percentile(bg, 5)) < 0.75:
+        return True
+    # ruled paper: many rows with long thin horizontal runs
+    ink = small < 0.8
+    rows = ndimage.binary_opening(ink, structure=np.ones((1, 12), dtype=bool)).sum(axis=1) > 0.3 * small.shape[1]
+    return int(rows.sum()) >= 3
+
+
+def split_text_lines(ink: np.ndarray, pad: int = 4) -> list[tuple[int, int]]:
+    """Text-line bands from a smoothed row profile (valleys, not empty rows, separate lines)."""
+    prof = ndimage.gaussian_filter1d(ink.sum(axis=1).astype(np.float64), 3)
+    if prof.max() <= 0:
+        return []
+    lab, _ = ndimage.label(prof > 0.12 * prof.max())
+    out = []
+    for sl in ndimage.find_objects(lab):
+        a, b = sl[0].start, sl[0].stop
+        if b - a >= 12:
+            out.append((max(0, a - pad), min(ink.shape[0], b + pad)))
+    return out
+
+
 # ---------------------------------------------------------------- recognizers
 Array = np.ndarray
 
@@ -249,9 +346,13 @@ class LineReader:
         if max(g.shape) > max_dim:
             s = max_dim / max(g.shape)
             g = _resize(g, int(g.shape[1] * s), int(g.shape[0] * s))
-        g, angle = deskew(g)
-        ink = otsu_binarize(g)
-        bands = split_lines(ink)
+        if looks_like_photo(g):
+            g, ink, angle = clean_page(g)
+            bands = split_text_lines(ink)
+        else:  # clean image: the notebook's own pipeline
+            g, angle = deskew(g)
+            ink = otsu_binarize(g)
+            bands = split_lines(ink)
         out = []
         for y0, y1 in bands:
             crop = g[y0:y1]

@@ -211,6 +211,12 @@ class CustomEmmiModel(EmmiModelAdapter):
 
         segments = self._relabel(result.get("segments") or [])
         kind = result.get("mode")
+        page = None
+        if mode == "auto" and kind == "math" and self.lines:
+            # a page with several written lines is notes, even if it contains '=' or '+' (e.g. code)
+            page = self.lines.read_page(img)
+            if page[1]["lines"] >= 2:
+                kind = result["mode"] = "notes"
         if kind in ("notes", "glyph") and self.char and self._spaced_glyphs(segments):
             # a few separate characters: classify each one; the word-level CRNN is weak on lone letters
             text = " ".join(s["label"] for s in sorted(segments, key=lambda s: s["bbox"][0]))
@@ -220,7 +226,7 @@ class CustomEmmiModel(EmmiModelAdapter):
                 f"Read {len(segments)} separate character(s) with the CharCNN ({avg * 100:.0f}% average confidence)."
             )
         elif kind == "notes" and self.lines:
-            text, info = self.lines.read_page(img)
+            text, info = page or self.lines.read_page(img)
             if text.strip():
                 result["extracted_text"] = text
                 result["summary"] = (
@@ -235,4 +241,8 @@ class CustomEmmiModel(EmmiModelAdapter):
         elif kind == "math" and segments:
             expr, latex = format_expression([s["label"] for s in segments], segments)
             result["extracted_text"] = f"Expression: {expr}\nLaTeX: {latex}"
+            result["summary"] = (
+                f"Math formula, read one symbol at a time ({len(segments)} symbols). "
+                "Fractions and powers need the Im2LaTeX formula network, which isn't loaded yet."
+            )
         return result
