@@ -12,7 +12,8 @@ jobs:
         run: |
           pip install -r requirements-deploy.txt
           pip install pytest httpx httpx2 reportlab fonttools playwright
-          pip install torch onnx onnxscript --index-url https://download.pytorch.org/whl/cpu
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxscript
           python -m playwright install --with-deps chromium
       - name: Test
         run: python -m pytest -q tests
